@@ -651,7 +651,11 @@ export async function apiCreateSale(
   },
   idempotencyKey?: string,
 ) {
-  return apiRequest<{ sale: import('../types').Sale }>('/api/sales', {
+  return apiRequest<{
+    sale: import('../types').Sale;
+    /** Dev proxy fulfilled cash sale locally (hosted API posting paused). */
+    localOnly?: boolean;
+  }>('/api/sales', {
     method: 'POST',
     body: JSON.stringify(body),
     idempotencyKey: idempotencyKey ?? true,
@@ -1061,6 +1065,7 @@ export type IncomeStatement = {
   period: AnalyticsSummary['period'];
   rangeStart: string | null;
   totalRevenue: Money;
+  revenueByPaymentMethod?: { cash: Money; wallet: Money };
   totalCOGS: Money;
   grossProfit: Money;
   grossMarginPct: number;
@@ -1070,6 +1075,7 @@ export type IncomeStatement = {
   netMarginPct: number;
   saleCount: number;
   expenseCount: number;
+  excludesVoidedSales?: boolean;
 };
 
 export async function apiGetIncomeStatement(
@@ -1247,6 +1253,40 @@ export async function apiCreateFoodSafetyAlert(body: {
 export async function apiMarkFoodSafetyAlertRead(id: string) {
   return apiRequest<{ ok: boolean }>(`/api/food-safety-alerts/${id}/read`, {
     method: 'PATCH',
+  });
+}
+
+export type CashTillEvent = {
+  id: string;
+  merchantId: string;
+  direction: 'in' | 'out';
+  amount: Money;
+  amountCents?: string;
+  source: string;
+  saleId?: string | null;
+  reference?: string | null;
+  notes?: string | null;
+  createdAt: string;
+};
+
+export async function apiGetCashEvents() {
+  return apiRequest<{
+    events: CashTillEvent[];
+    summary: { in: Money; out: Money; net: Money };
+    tableReady: boolean;
+  }>('/api/cash-events');
+}
+
+export async function apiCreateCashEvent(body: {
+  direction: 'in' | 'out';
+  amount: MoneyInput;
+  notes?: string;
+  reference?: string;
+}) {
+  return apiRequest<{ event: CashTillEvent }>('/api/cash-events', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    idempotencyKey: true,
   });
 }
 
@@ -1564,7 +1604,7 @@ export async function apiGetProductReadiness() {
   return apiRequest<{
     environment: 'sandbox' | 'production';
     products: ProductReadinessStatus[];
-  }>('/api/product-readiness');
+  }>('/api/product-readiness', { auth: false });
 }
 
 export type RuntimeProductControls = {
@@ -1579,6 +1619,7 @@ export type RuntimeProductControls = {
 export async function apiGetRuntimeControls() {
   return apiRequest<{ controls: RuntimeProductControls }>(
     '/api/runtime-controls',
+    { auth: false },
   );
 }
 

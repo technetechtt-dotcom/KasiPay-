@@ -276,6 +276,26 @@ export const MorePage = ({
         </button>
 
         <button
+          type="button"
+          onClick={() => navigate('money-stock-flow')}
+          className="w-full flex items-center justify-between p-4 border-b border-slate-100 active:bg-slate-50">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <ArrowLeftRight className="w-4 h-4" />
+            </div>
+            <div className="text-left">
+              <span className="font-medium text-slate-700 block">
+                Money & stock flow
+              </span>
+              <span className="text-xs text-slate-500">
+                Track and adjust what comes in and goes out
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-slate-300" />
+        </button>
+
+        <button
           onClick={() => navigate('record-purchase-slip')}
           className="w-full flex items-center justify-between p-4 border-b border-slate-100 active:bg-slate-50">
           <div className="flex items-center gap-3">

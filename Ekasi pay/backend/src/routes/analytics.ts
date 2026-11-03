@@ -82,13 +82,17 @@ analyticsRouter.get('/analytics/summary', requireAuth, (req, res) => {
           .prepare(
             `SELECT id, items_json, total, payment_method, created_at
                FROM sales
-              WHERE merchant_id = ? AND datetime(created_at) >= datetime(?)`,
+              WHERE merchant_id = ?
+                AND voided_at IS NULL
+                AND datetime(created_at) >= datetime(?)`,
           )
           .all(merchantId, since)
       : database
           .prepare(
             `SELECT id, items_json, total, payment_method, created_at
-               FROM sales WHERE merchant_id = ?`,
+               FROM sales
+              WHERE merchant_id = ?
+                AND voided_at IS NULL`,
           )
           .all(merchantId)
   ) as SaleRow[];
@@ -174,11 +178,15 @@ analyticsRouter.get('/reports/income-statement', requireAuth, (req, res) => {
     ? database.prepare(
         `SELECT id, items_json, total, payment_method, created_at
            FROM sales
-          WHERE merchant_id = ? AND datetime(created_at) >= datetime(?)`,
+          WHERE merchant_id = ?
+            AND voided_at IS NULL
+            AND datetime(created_at) >= datetime(?)`,
       )
     : database.prepare(
         `SELECT id, items_json, total, payment_method, created_at
-           FROM sales WHERE merchant_id = ?`,
+           FROM sales
+          WHERE merchant_id = ?
+            AND voided_at IS NULL`,
       );
   const sales = (
     since ? fetchSales.all(merchantId, since) : fetchSales.all(merchantId)

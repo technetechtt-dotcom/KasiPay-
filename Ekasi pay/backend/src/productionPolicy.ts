@@ -120,12 +120,22 @@ export function evaluateMutationPolicy(
     !flags.financialPosting &&
     isFinancialPostingMutation(method, path)
   ) {
-    return {
-      allowed: false,
-      code: 'FINANCIAL_POSTING_DISABLED',
-      message:
-        'New financial postings are temporarily disabled. Existing records remain available.',
-    };
+    // Cash POS sales only move shop inventory / till — not custodial wallet
+    // rails. Keep them available when the global money-posting kill switch is on
+    // so merchants can still sell stock. Wallet-paid sales stay blocked.
+    const cashPosSale =
+      path === '/sales' &&
+      typeof body === 'object' &&
+      body !== null &&
+      (body as { paymentMethod?: unknown }).paymentMethod === 'cash';
+    if (!cashPosSale) {
+      return {
+        allowed: false,
+        code: 'FINANCIAL_POSTING_DISABLED',
+        message:
+          'New financial postings are temporarily disabled. Existing records remain available.',
+      };
+    }
   }
 
   return { allowed: true };

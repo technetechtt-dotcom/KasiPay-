@@ -62,20 +62,42 @@ productsRouterPg.post('/products', requireAuth, idempotentPg('POST /products'), 
     const merchantId = await requireMerchantIdPg(pool, req.auth!.userId);
     const id = randomUUID();
     const p = parsed.data;
-    await pool.query(
-      `INSERT INTO products (id, merchant_id, name, cost_price_cents, price_cents, stock, category, barcode)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        id,
-        merchantId,
-        p.name,
-        parseZarToCents(p.costPrice, { allowZero: true }).toString(),
-        parseZarToCents(p.price, { allowZero: true }).toString(),
-        p.stock,
-        p.category,
-        p.barcode ?? null,
-      ],
-    );
+    const costCents = parseZarToCents(p.costPrice, { allowZero: true }).toString();
+    const priceCents = parseZarToCents(p.price, { allowZero: true }).toString();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO products (id, merchant_id, name, cost_price_cents, price_cents, stock, category, barcode)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [id, merchantId, p.name, costCents, priceCents, p.stock, p.category, p.barcode ?? null],
+      );
+      if (p.stock > 0) {
+        const now = new Date().toISOString();
+        await client.query(
+          `INSERT INTO stock_movements
+             (id, merchant_id, product_id, product_name, type, quantity, reason, cost_price_at_time_cents, reference, notes, created_at)
+           VALUES ($1, $2, $3, $4, 'in', $5, 'initial', $6, $7, $8, $9)`,
+          [
+            randomUUID(),
+            merchantId,
+            id,
+            p.name,
+            p.stock,
+            costCents,
+            `product-create:${id}`,
+            'Opening stock on product create',
+            now,
+          ],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
     const row = await pool.query<{
       id: string;
       merchant_id: string;
@@ -148,20 +170,52 @@ productsRouterPg.patch('/products/:id', requireAuth, async (req, res) => {
     barcode: parsed.data.barcode !== undefined ? parsed.data.barcode : existing.barcode,
   };
 
-  await pool.query(
-    `UPDATE products
-        SET name = $1, cost_price_cents = $2, price_cents = $3, stock = $4, category = $5, barcode = $6
-      WHERE id = $7`,
-    [
-      next.name,
-      next.cost_price_cents,
-      next.price_cents,
-      next.stock,
-      next.category,
-      next.barcode ?? null,
-      productId,
-    ],
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `UPDATE products
+          SET name = $1, cost_price_cents = $2, price_cents = $3, stock = $4, category = $5, barcode = $6
+        WHERE id = $7`,
+      [
+        next.name,
+        next.cost_price_cents,
+        next.price_cents,
+        next.stock,
+        next.category,
+        next.barcode ?? null,
+        productId,
+      ],
+    );
+
+    const stockDelta = next.stock - existing.stock;
+    if (stockDelta !== 0) {
+      await client.query(
+        `INSERT INTO stock_movements
+           (id, merchant_id, product_id, product_name, type, quantity, reason, cost_price_at_time_cents, reference, notes, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'manual', $7, $8, $9, $10)`,
+        [
+          randomUUID(),
+          merchantId,
+          productId,
+          next.name,
+          stockDelta > 0 ? 'in' : 'out',
+          Math.abs(stockDelta),
+          next.cost_price_cents,
+          `product-patch:${productId}`,
+          'Stock adjusted via product update',
+          new Date().toISOString(),
+        ],
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
 
   const row = await pool.query<{
     id: string;

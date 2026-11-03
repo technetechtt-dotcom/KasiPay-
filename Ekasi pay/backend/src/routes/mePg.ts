@@ -19,7 +19,8 @@ import { getRuntimeProductControls } from '../middleware/productionControls.js';
 
 export const meRouterPg = Router();
 
-meRouterPg.get('/runtime-controls', requireAuth, (_req, res) => {
+/** Public: env feature flags only (no user data). Needed before login. */
+meRouterPg.get('/runtime-controls', (_req, res) => {
   return res.json({ controls: getRuntimeProductControls() });
 });
 

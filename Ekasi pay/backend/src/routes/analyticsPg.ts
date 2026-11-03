@@ -13,6 +13,7 @@ import {
 } from '../money.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { requireMerchantIdPg } from '../services/merchantPg.js';
+import { inventoryStockAlignmentPg } from '../services/inventoryStockAlignmentPg.js';
 
 export const analyticsRouterPg = Router();
 
@@ -84,13 +85,16 @@ analyticsRouterPg.get('/analytics/summary', requireAuth, async (req, res) => {
       ? await pool.query<SaleRow>(
           `SELECT id, items_json, total_cents, payment_method, created_at
              FROM sales
-            WHERE merchant_id = $1 AND created_at >= $2`,
+            WHERE merchant_id = $1
+              AND voided_at IS NULL
+              AND created_at >= $2`,
           [merchantId, since],
         )
       : await pool.query<SaleRow>(
           `SELECT id, items_json, total_cents, payment_method, created_at
              FROM sales
-            WHERE merchant_id = $1`,
+            WHERE merchant_id = $1
+              AND voided_at IS NULL`,
           [merchantId],
         )
   ).rows;
@@ -183,13 +187,16 @@ analyticsRouterPg.get('/reports/income-statement', requireAuth, async (req, res)
       ? await pool.query<SaleRow>(
           `SELECT id, items_json, total_cents, payment_method, created_at
              FROM sales
-            WHERE merchant_id = $1 AND created_at >= $2`,
+            WHERE merchant_id = $1
+              AND voided_at IS NULL
+              AND created_at >= $2`,
           [merchantId, since],
         )
       : await pool.query<SaleRow>(
           `SELECT id, items_json, total_cents, payment_method, created_at
              FROM sales
-            WHERE merchant_id = $1`,
+            WHERE merchant_id = $1
+              AND voided_at IS NULL`,
           [merchantId],
         )
   ).rows;
@@ -222,6 +229,15 @@ analyticsRouterPg.get('/reports/income-statement', requireAuth, async (req, res)
     (sum, sale) => sum + parseIntegerCents(sale.total_cents, { allowZero: true }),
     0n,
   );
+  const revenueByPayment = { cash: 0n as Cents, wallet: 0n as Cents };
+  for (const sale of sales) {
+    const amount = parseIntegerCents(sale.total_cents, { allowZero: true });
+    if (sale.payment_method === 'wallet') {
+      revenueByPayment.wallet = (revenueByPayment.wallet + amount) as Cents;
+    } else {
+      revenueByPayment.cash = (revenueByPayment.cash + amount) as Cents;
+    }
+  }
   let totalCogsCents = 0n as Cents;
   for (const sale of sales) {
     let items: SaleItem[] = [];
@@ -274,6 +290,10 @@ analyticsRouterPg.get('/reports/income-statement', requireAuth, async (req, res)
     period,
     rangeStart: since,
     totalRevenue: formatCents(totalRevenueCents),
+    revenueByPaymentMethod: {
+      cash: formatCents(revenueByPayment.cash),
+      wallet: formatCents(revenueByPayment.wallet),
+    },
     totalCOGS: formatCents(totalCogsCents),
     grossProfit: formatCents(grossProfitCents),
     grossMarginPct,
@@ -286,6 +306,7 @@ analyticsRouterPg.get('/reports/income-statement', requireAuth, async (req, res)
     netMarginPct,
     saleCount: sales.length,
     expenseCount: expenses.length,
+    excludesVoidedSales: true,
   });
 });
 
@@ -418,4 +439,14 @@ analyticsRouterPg.get('/reports/inventory', requireAuth, async (req, res) => {
       return publicItem;
     }),
   });
+});
+
+/**
+ * Stock on-hand vs movement net, till cash vs cash sales, wallet sale postings.
+ */
+analyticsRouterPg.get('/reports/inventory-integrity', requireAuth, async (req, res) => {
+  const pool = getPgPool();
+  const merchantId = await requireMerchantIdPg(pool, req.auth!.userId);
+  const report = await inventoryStockAlignmentPg(pool, { merchantId });
+  return res.json(report);
 });

@@ -36,6 +36,16 @@ test('financial kill switch blocks postings but preserves reads and login', () =
     false,
   );
   assert.equal(
+    evaluateMutationPolicy('POST', '/sales', flags, { paymentMethod: 'wallet' })
+      .allowed,
+    false,
+  );
+  assert.equal(
+    evaluateMutationPolicy('POST', '/sales', flags, { paymentMethod: 'cash' })
+      .allowed,
+    true,
+  );
+  assert.equal(
     evaluateMutationPolicy('GET', '/wallets/me', flags).allowed,
     true,
   );

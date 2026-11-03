@@ -18,7 +18,8 @@ import { accountPin, updatePinBodySchema } from '../validation.js';
 
 export const meRouter = Router();
 
-meRouter.get('/runtime-controls', requireAuth, (_req, res) => {
+/** Public: env feature flags only (no user data). Needed before login. */
+meRouter.get('/runtime-controls', (_req, res) => {
   return res.json({ controls: getRuntimeProductControls() });
 });
 

@@ -19,6 +19,12 @@
     - Clients show disabled notices; `GET /api/runtime-controls` exposes flags.
 11. **P2P transfer refunds** — users cannot claw back transfers; operator + maker-checker approval required.
 12. **`postBetweenWalletsPg`** accepts only `PoolClient` (transactional). Use `postBetweenWalletsWithRetryPg` when starting from a `Pool`.
+13. **POS stock ↔ cash agreement** — sales lock products `FOR UPDATE`, write
+    stock movements and (for cash) `merchant_cash_events` in the same TX;
+    product create/patch and `POST /stock-movements` keep on-hand aligned with
+    movement net; statements exclude voids. Prove with
+    `npm run inventory:reconcile` and
+    [inventory-cash-agreement.md](./inventory-cash-agreement.md).
 
 ## Enable only with explicit env (never default on in production)
 

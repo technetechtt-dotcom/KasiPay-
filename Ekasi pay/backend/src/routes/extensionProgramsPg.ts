@@ -1285,26 +1285,92 @@ extensionProgramsRouterPg.post(
     const id = randomUUID();
     const now = new Date().toISOString();
     const b = parsed.data;
-    await pool.query(
-      `INSERT INTO stock_movements
-        (id, merchant_id, product_id, product_name, type, quantity, reason, cost_price_at_time_cents, reference, notes, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [
-        id,
-        merchantId,
-        b.productId,
-        b.productName,
-        b.type,
-        b.quantity,
-        b.reason,
-        b.costPriceAtTime === undefined
-          ? null
-          : parseZarToCents(b.costPriceAtTime, { allowZero: true }).toString(),
-        b.reference ?? null,
-        b.notes ?? null,
-        now,
-      ],
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const productQ = await client.query<{
+        id: string;
+        merchant_id: string;
+        name: string;
+        stock: number;
+        cost_price_cents: string | null;
+      }>(
+        `SELECT id, merchant_id, name, stock, cost_price_cents
+           FROM products WHERE id = $1 FOR UPDATE`,
+        [b.productId],
+      );
+      const product = productQ.rows[0];
+      if (!product || product.merchant_id !== merchantId) {
+        throw Object.assign(new Error('Product not found in your store'), {
+          status: 404,
+        });
+      }
+
+      let nextStock = product.stock;
+      let moveType: 'in' | 'out' | 'adjustment' = b.type;
+      let moveQty = b.quantity;
+      if (b.type === 'in') {
+        nextStock = product.stock + b.quantity;
+      } else if (b.type === 'out') {
+        if (product.stock < b.quantity) {
+          throw Object.assign(new Error(`Insufficient stock for ${product.name}`), {
+            status: 400,
+          });
+        }
+        nextStock = product.stock - b.quantity;
+      } else {
+        // adjustment = set on-hand to the provided quantity; record the delta.
+        const delta = b.quantity - product.stock;
+        nextStock = b.quantity;
+        if (delta === 0) {
+          await client.query('ROLLBACK');
+          return res.status(200).json({
+            movement: null,
+            message: 'No stock change',
+          });
+        }
+        moveType = delta > 0 ? 'in' : 'out';
+        moveQty = Math.abs(delta);
+      }
+
+      await client.query(`UPDATE products SET stock = $1 WHERE id = $2`, [
+        nextStock,
+        product.id,
+      ]);
+      await client.query(
+        `INSERT INTO stock_movements
+          (id, merchant_id, product_id, product_name, type, quantity, reason, cost_price_at_time_cents, reference, notes, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          id,
+          merchantId,
+          product.id,
+          b.productName || product.name,
+          moveType,
+          moveQty,
+          b.type === 'adjustment' ? 'manual' : b.reason,
+          b.costPriceAtTime === undefined
+            ? product.cost_price_cents
+            : parseZarToCents(b.costPriceAtTime, { allowZero: true }).toString(),
+          b.reference ?? null,
+          b.notes ??
+            (b.type === 'adjustment'
+              ? `Stock set to ${b.quantity} (was ${product.stock})`
+              : null),
+          now,
+        ],
+      );
+      await client.query('COMMIT');
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { status?: number; message?: string };
+      if (typeof err.status === 'number' && err.status < 500) {
+        return res.status(err.status).json({ error: err.message ?? 'Stock move failed' });
+      }
+      throw e;
+    } finally {
+      client.release();
+    }
     const rowQ = await pool.query(
       `SELECT * FROM stock_movements WHERE id = $1`,
       [id],

@@ -123,7 +123,10 @@ export const FinancialReportsPage = ({
       }
     });
   };
-  const periodSales = filterByPeriod(sales, period);
+  const periodSales = filterByPeriod(
+    sales.filter((sale) => !sale.voidedAt),
+    period,
+  );
   const periodExpenses = filterByPeriod(expenses, period);
   // Revenue
   const localRevenue = periodSales.reduce(
@@ -538,6 +541,22 @@ export const FinancialReportsPage = ({
                   {formatMoney(totalRevenue)}
                 </span>
               </div>
+              {serverStatement?.revenueByPaymentMethod ? (
+                <div className="pl-3 space-y-1 text-xs text-slate-400">
+                  <div className="flex justify-between">
+                    <span>Cash</span>
+                    <span className="tabular-nums">
+                      R {formatMoney(serverStatement.revenueByPaymentMethod.cash)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Wallet</span>
+                    <span className="tabular-nums">
+                      R {formatMoney(serverStatement.revenueByPaymentMethod.wallet)}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="flex justify-between">
                 <span className="text-slate-300">Less: Cost of Goods Sold</span>

@@ -27,6 +27,7 @@
     "migrate:contract": "node scripts/migrate.mjs contract",
     "money:reconcile": "node scripts/reconcile-money.mjs",
     "ledger:reconcile": "node scripts/reconcile-ledger.mjs",
+    "inventory:reconcile": "node scripts/reconcile-inventory.mjs",
     "voucher:reconcile": "node scripts/reconcile-vouchers.mjs",
     "money:drift-inventory": "node scripts/inventory-wallet-ledger-drift.mjs",
     "money:remediate-drift": "node --import tsx scripts/remediate-wallet-ledger-drift.mjs",
@@ -78,13 +79,13 @@
     "pg": "^8.22.0",
     "rate-limit-redis": "^4.3.1",
     "redis": "^4.7.1",
-    "tsx": "^4.19.2",
     "typescript": "^5.5.4",
-    "zod": "^4.6.7"
+    "zod": "^3.24.1"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.18.1",
     "@typescript-eslint/parser": "^8.18.1",
-    "eslint": "^8.57.1"
+    "eslint": "^8.57.1",
+    "tsx": "^4.19.2"
   }
 }

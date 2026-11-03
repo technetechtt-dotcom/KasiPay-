@@ -10,6 +10,7 @@ import {
 } from '../services/api';
 import type { Expense } from '../types';
 import type { MoneyInput } from '../money';
+import { clearPendingStockDeltas } from './pendingStockDeltas';
 
 /**
  * Tiny offline outbox for "loss is unacceptable" mutations. We queue sales,
@@ -178,10 +179,22 @@ export function enqueueStockPatch(productId: string, stock: number): OutboxEntry
   return entry;
 }
 
+function postingPauseCode(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 503) return false;
+  const body = err.body;
+  if (!body || typeof body !== 'object') return false;
+  const code = (body as { code?: string }).code;
+  return (
+    code === 'FINANCIAL_POSTING_DISABLED' ||
+    code === 'OPERATIONAL_POSTING_KILL_SWITCH'
+  );
+}
+
 async function attemptFlushOnce(entry: OutboxEntry): Promise<'sent' | 'retry' | 'drop'> {
   try {
     if (entry.kind === 'sale') {
       await apiCreateSale(entry.payload, entry.idempotencyKey);
+      clearPendingStockDeltas(entry.payload.items.map((line) => line.productId));
     } else if (entry.kind === 'expense') {
       await apiCreateExpense(entry.payload, entry.idempotencyKey);
     } else if (entry.kind === 'stock_intake') {
@@ -197,6 +210,10 @@ async function attemptFlushOnce(entry: OutboxEntry): Promise<'sent' | 'retry' | 
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 409) return 'sent';
+      // Hosted API kill-switch will never accept these until ops re-enables posting.
+      if (entry.kind === 'sale' && postingPauseCode(e)) {
+        return 'drop';
+      }
       if (e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
         toast.error(`Queued ${entry.kind} dropped: ${e.message}`);
         return 'drop';
@@ -204,6 +221,15 @@ async function attemptFlushOnce(entry: OutboxEntry): Promise<'sent' | 'retry' | 
     }
     return 'retry';
   }
+}
+
+/** Drop queued sales that cannot sync while money posting is paused (stops 503 spam). */
+export function dropQueuedSales(): number {
+  const before = readOutbox();
+  const kept = before.filter((entry) => entry.kind !== 'sale');
+  const removed = before.length - kept.length;
+  if (removed > 0) writeOutbox(kept);
+  return removed;
 }
 
 function acquireFlushLock(): boolean {

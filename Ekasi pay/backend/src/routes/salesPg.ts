@@ -148,9 +148,11 @@ salesRouterPg.post('/sales', idempotentPg('POST /sales'), async (req, res) => {
         name: string;
         stock: number;
         cost_price_cents: string;
-      }>(`SELECT id, merchant_id, name, stock, cost_price_cents FROM products WHERE id = $1`, [
-        line.productId,
-      ]);
+      }>(
+        `SELECT id, merchant_id, name, stock, cost_price_cents
+           FROM products WHERE id = $1 FOR UPDATE`,
+        [line.productId],
+      );
       const product = productQ.rows[0];
       if (!product) {
         throw Object.assign(new Error('Product not found'), { status: 404 });
@@ -181,10 +183,17 @@ salesRouterPg.post('/sales', idempotentPg('POST /sales'), async (req, res) => {
         costPrice: formatCents(costAtSaleCents),
       });
 
-      await client.query(`UPDATE products SET stock = stock - $1 WHERE id = $2`, [
-        line.quantity,
-        product.id,
-      ]);
+      const stockUpdate = await client.query(
+        `UPDATE products SET stock = stock - $1
+          WHERE id = $2 AND stock >= $1
+        RETURNING stock`,
+        [line.quantity, product.id],
+      );
+      if (!stockUpdate.rows[0]) {
+        throw Object.assign(new Error(`Insufficient stock for ${product.name}`), {
+          status: 400,
+        });
+      }
 
       const movementId = randomUUID();
       await client.query(
@@ -234,6 +243,22 @@ salesRouterPg.post('/sales', idempotentPg('POST /sales'), async (req, res) => {
           description: `Sale ${saleId}`,
         });
       }
+    } else if (paymentMethod === 'cash' && totals.netTotalCents > 0n) {
+      // Physical till capture — must stay in the same TX as the sale + stock out.
+      await client.query(
+        `INSERT INTO merchant_cash_events
+           (id, merchant_id, direction, amount_cents, source, sale_id, reference, notes, created_at)
+         VALUES ($1, $2, 'in', $3, 'sale_cash', $4, $5, $6, $7)`,
+        [
+          randomUUID(),
+          merchantId,
+          totals.netTotalCents.toString(),
+          saleId,
+          receiptNumberFor(saleId, createdAt),
+          'POS cash sale',
+          createdAt,
+        ],
+      );
     }
 
     const receiptNumber = receiptNumberFor(saleId, createdAt);
@@ -322,7 +347,7 @@ salesRouterPg.post('/sales/:id/void', idempotentPg('POST /sales/:id/void'), asyn
       ]);
       await client.query(
         `INSERT INTO stock_movements
-          (id, merchant_id, product_id, product_name, type, quantity,           reason, cost_price_at_time_cents, reference, notes, created_at)
+          (id, merchant_id, product_id, product_name, type, quantity, reason, cost_price_at_time_cents, reference, notes, created_at)
          VALUES ($1, $2, $3, $4, 'in', $5, 'manual', $6, $7, $8, $9)`,
         [
           randomUUID(),
@@ -332,7 +357,7 @@ salesRouterPg.post('/sales/:id/void', idempotentPg('POST /sales/:id/void'), asyn
           line.quantity,
           parseZarToCents(line.costPrice ?? '0', { allowZero: true }).toString(),
           sale.id,
-          parsed.data.reason ?? 'Sale voided',
+          `void:${parsed.data.reason ?? 'Sale voided'}`,
           now,
         ],
       );
@@ -363,6 +388,28 @@ salesRouterPg.post('/sales/:id/void', idempotentPg('POST /sales/:id/void'), asyn
             description: `Void sale ${sale.id}`,
           });
         }
+      }
+    } else if (sale.payment_method === 'cash') {
+      const refundable = parseIntegerCents(sale.total_cents, { allowZero: true });
+      if (refundable > 0n) {
+        await client.query(
+          `INSERT INTO merchant_cash_events
+             (id, merchant_id, direction, amount_cents, source, sale_id, reference, notes, created_at)
+           SELECT $1, $2, 'out', $3, 'sale_void', $4, $5, $6, $7
+            WHERE NOT EXISTS (
+              SELECT 1 FROM merchant_cash_events
+               WHERE sale_id = $4 AND source = 'sale_void'
+            )`,
+          [
+            randomUUID(),
+            merchantId,
+            refundable.toString(),
+            sale.id,
+            sale.receipt_number ?? sale.id,
+            parsed.data.reason ?? 'Sale voided',
+            now,
+          ],
+        );
       }
     }
 

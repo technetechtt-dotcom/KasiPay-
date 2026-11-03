@@ -213,6 +213,19 @@ export const InventoryPage = ({
           </div>
         </div>
 
+        <button
+          type="button"
+          onClick={() => navigate('money-stock-flow')}
+          className="w-full mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-left active:scale-[0.99] transition-transform"
+        >
+          <p className="text-sm font-semibold text-emerald-900">
+            Money & stock flow
+          </p>
+          <p className="text-xs text-emerald-800/80 mt-0.5">
+            Adjust till cash and stock. See what is coming in and going out.
+          </p>
+        </button>
+
         {/* Summary Cards */}
         <div className="grid grid-cols-3 gap-3 mb-6">
           <div className="bg-slate-100 rounded-xl p-3 text-center">

@@ -39,6 +39,7 @@ import { MicroInsurancePage } from './pages/services/MicroInsurancePage';
 import { VoiceNotesPage } from './pages/voicenotes/VoiceNotesPage';
 import { FoodSafetyPage } from './pages/safety/FoodSafetyPage';
 import { StockValuePage } from './pages/inventory/StockValuePage';
+import { MoneyStockFlowPage } from './pages/movements/MoneyStockFlowPage';
 import { NotificationsPage } from './pages/notifications/NotificationsPage';
 import { BuyUtilityPage } from './pages/services/BuyUtilityPage';
 import { TransferMoneyPage } from './pages/services/TransferMoneyPage';
@@ -587,6 +588,20 @@ export function App() {
             stockMovements={state.stockMovements}
             navigate={state.navigate} />);
 
+      case 'money-stock-flow':
+        return (
+          <MoneyStockFlowPage
+            products={state.products}
+            stockMovements={state.stockMovements}
+            sales={state.sales}
+            expenses={state.expenses}
+            transactions={state.transactions}
+            wallet={myWallet}
+            navigate={state.navigate}
+            onRefresh={state.reloadRemoteData}
+            onRestock={state.restockProduct}
+          />
+        );
 
       case 'add-stock':
         return (

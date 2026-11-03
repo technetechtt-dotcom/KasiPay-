@@ -49,7 +49,13 @@ Waivers require maker-checker action `merchant_activation_waiver` then `POST /ap
 
 - Discounts on Shop checkout (percent or amount)
 - Receipts on sale complete and History
-- `POST /api/sales/:id/void` restocks and reverses wallet payments
+- `POST /api/sales/:id/void` restocks, reverses wallet payments, and posts
+  till `sale_void` cash events for cash sales
+- Cash sales write `merchant_cash_events` (`sale_cash`) in the same transaction
+  as stock outs so till cash agrees with non-voided cash revenue
+- Income / analytics statements **exclude voided sales**; see
+  [inventory-cash-agreement.md](./inventory-cash-agreement.md)
+- Prove stock + till + wallet sale postings: `npm run inventory:reconcile`
 
 ## Secret scanning
 

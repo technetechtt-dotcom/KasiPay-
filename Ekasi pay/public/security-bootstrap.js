@@ -7,7 +7,11 @@
     return url.replace(/^https:\/\/ekasi-pay-api(?=\/|$)/, renderApi);
   }
   var runtime = window.__KASIPAY_API_URL__;
-  if (!runtime || !String(runtime).includes('.')) {
+  var host = (window.location && window.location.hostname) || '';
+  var isLocalDev = host === 'localhost' || host === '127.0.0.1';
+  // Local Vite uses same-origin `/api` (dev proxy). Do not force the hosted API
+  // URL; that triggers browser CORS against localhost origins.
+  if (!isLocalDev && (!runtime || !String(runtime).includes('.'))) {
     window.__KASIPAY_API_URL__ = renderApi;
   }
   var originalFetch = window.fetch;

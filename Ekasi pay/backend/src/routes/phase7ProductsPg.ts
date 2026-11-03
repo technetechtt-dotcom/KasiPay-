@@ -25,8 +25,7 @@ import {
 export const phase7ProductsRouterPg = Router();
 export const phase7OpsRouterPg = Router();
 
-phase7ProductsRouterPg.use(requireAuth);
-
+/** Public: readiness is non-sensitive enablement state for customer UI gates. */
 phase7ProductsRouterPg.get('/product-readiness', async (_req, res) => {
   const environment = configuredProductEnvironment();
   const products = await Promise.all(
@@ -36,6 +35,8 @@ phase7ProductsRouterPg.get('/product-readiness', async (_req, res) => {
   );
   return res.json({ environment, products });
 });
+
+phase7ProductsRouterPg.use(requireAuth);
 
 phase7ProductsRouterPg.get('/lending/products', async (_req, res) => {
   const rows = await getPgPool().query(
@@ -268,7 +269,7 @@ const stokvelAccountBody = z.object({
   legalCustodianName: z.string().trim().min(2).max(200),
   legalCustodianReference: z.string().trim().min(2).max(500),
   legalEvidenceId: z.string().uuid(),
-  constitution: z.record(z.string(), z.unknown()),
+  constitution: z.record(z.unknown()),
   votingThresholdBps: z.number().int().min(1).max(10_000),
   withdrawalApprovalCount: z.number().int().min(2).max(20),
 });

@@ -3,7 +3,7 @@ import {
   addMoney,
   compareMoney,
   formatMoney,
-  moneyToCents,
+  multiplyMoney,
   type MoneyInput,
 } from '../money';
 import type {
@@ -120,6 +120,7 @@ import { toastMutationError } from '../lib/mutationToast';
 import { cashSendVoucherPinMessage, isCashSendVoucherPinValid } from '../lib/pinValidation';
 import { saIdValidationMessage } from '../lib/saIdValidation';
 import {
+  dropQueuedSales,
   enqueueExpense,
   enqueueSale,
   enqueueStockIntake,
@@ -128,6 +129,11 @@ import {
   installOutboxAutoFlush,
   outboxSize,
 } from '../lib/outbox';
+import {
+  addPendingStockDelta,
+  applyPendingStockDeltas,
+  clearPendingStockDeltas,
+} from '../lib/pendingStockDeltas';
 import { clearSenderKycProfile } from '../lib/senderKycProfile';
 import { toast } from 'sonner';
 
@@ -367,6 +373,11 @@ export function useAppState() {
   }, []);
 
   useEffect(() => {
+    // Old cash sales queued against Render's posting kill-switch will never
+    // sync and only spam 503 — drop them; stock is already tracked locally.
+    const removed = dropQueuedSales();
+    if (removed > 0) setPendingOutbox(outboxSize());
+
     const cleanup = installOutboxAutoFlush((sent) => {
       setPendingOutbox(outboxSize());
       if (sent > 0) void refreshAfterMutationRef.current();
@@ -620,7 +631,7 @@ export function useAppState() {
       fetchOr403(apiGetCreditTransactions(), { transactions: [] }),
     ]);
 
-    setProducts(p.products);
+    setProducts(applyPendingStockDeltas(p.products));
     setSales(s.sales);
     setVoidedSaleIds((prev) => {
       const fromServer = s.sales.filter((sale) => sale.voidedAt).map((sale) => sale.id);
@@ -989,18 +1000,13 @@ export function useAppState() {
         return true;
       }
       try {
+        // Product PATCH writes the matching stock_movement server-side so
+        // on-hand and movement net stay aligned (do not double-post here).
         const { product: updated } = await apiUpdateProduct(productId, {
           stock: nextStock,
         });
         setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
-        await addStockMovement({
-          productId: product.id,
-          productName: product.name,
-          type: 'out',
-          quantity: Math.abs(quantity),
-          reason: 'manual',
-          costPriceAtTime: product.costPrice,
-        });
+        await refreshAfterMutation();
         return true;
       } catch (e) {
         if (queueableNetworkError(e)) {
@@ -1186,6 +1192,78 @@ export function useAppState() {
       customerPhone: walletCustomerPhone,
       discount,
     };
+
+    /** Decrement on-hand immediately so inventory UI matches the sale. */
+    const applyLocalCashInventory = () => {
+      if (paymentMethod !== 'cash') return;
+      const now = new Date().toISOString();
+      const saleId =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `local-${Date.now()}`;
+      for (const line of items) {
+        addPendingStockDelta(line.productId, -line.quantity);
+      }
+      setProducts((prev) =>
+        prev.map((p) => {
+          const line = items.find((i) => i.productId === p.id);
+          if (!line) return p;
+          return { ...p, stock: Math.max(0, p.stock - line.quantity) };
+        }),
+      );
+      const builtItems = items.map((line) => {
+        const product = products.find((p) => p.id === line.productId);
+        const price = formatMoney(line.price);
+        return {
+          productId: line.productId,
+          name: product?.name ?? 'Item',
+          quantity: line.quantity,
+          price,
+          subtotal: multiplyMoney(price, line.quantity),
+          costPrice: product?.costPrice,
+        };
+      });
+      const total = builtItems.reduce(
+        (sum, line) => addMoney(sum, line.subtotal),
+        '0.00',
+      );
+      setSales((prev) => [
+        {
+          id: saleId,
+          merchantId: merchantProfile.id,
+          items: builtItems,
+          total,
+          paymentMethod: 'cash',
+          createdAt: now,
+        },
+        ...prev,
+      ]);
+      setStockMovements((prev) => [
+        ...builtItems.map((line) => ({
+          id: `${saleId}-${line.productId}`,
+          productId: line.productId,
+          productName: line.name,
+          type: 'out' as const,
+          quantity: line.quantity,
+          reason: 'sale' as const,
+          costPriceAtTime: line.costPrice,
+          reference: saleId,
+          createdAt: now,
+        })),
+        ...prev,
+      ]);
+    };
+
+    const postingDisabledCode = (err: unknown): boolean => {
+      if (!(err instanceof ApiError) || err.status !== 503) return false;
+      const body = err.body;
+      if (!body || typeof body !== 'object') return false;
+      return (
+        (body as { code?: string }).code === 'FINANCIAL_POSTING_DISABLED' ||
+        (body as { code?: string }).code === 'OPERATIONAL_POSTING_KILL_SWITCH'
+      );
+    };
+
     // Cash sales are safe to queue offline (they only adjust local stock +
     // ledger). Wallet-paid sales need the live wallet check so we refuse
     // to enqueue them and surface a hard error instead.
@@ -1194,26 +1272,54 @@ export function useAppState() {
         toast.error('Wallet sales need internet — wait for connectivity.');
         return false;
       }
+      applyLocalCashInventory();
       enqueueSale(salePayload);
       pushAudit('sale.create.success', 'Sale queued offline', currentUser.id);
       toast.message('Offline — cash sale queued and will sync when online.');
       return true;
     }
     try {
-      await apiCreateSale(salePayload);
+      const created = await apiCreateSale(salePayload);
+      if (created.localOnly) {
+        applyLocalCashInventory();
+        pushAudit(
+          'sale.create.success',
+          'Cash sale recorded locally (dev proxy)',
+          currentUser.id,
+        );
+        toast.success('Sale recorded — stock updated on this device');
+        return true;
+      }
       pushAudit(
         'sale.create.success',
         'Sale recorded on server',
         currentUser.id
       );
+      clearPendingStockDeltas(items.map((i) => i.productId));
       await refreshAfterMutation();
       return true;
     } catch (e) {
+      if (paymentMethod === 'cash' && postingDisabledCode(e)) {
+        applyLocalCashInventory();
+        pushAudit(
+          'sale.create.success',
+          'Cash sale kept locally — server money posting paused',
+          currentUser.id,
+        );
+        toast.message(
+          'Server money posting is paused. Sale and stock updated on this device.',
+        );
+        return true;
+      }
       const queueable =
         paymentMethod === 'cash' &&
-        ((e instanceof ApiError && (e.status === 0 || e.status >= 500)) ||
+        !postingDisabledCode(e) &&
+        ((e instanceof ApiError &&
+          (e.status === 0 || e.status >= 500) &&
+          e.status !== 503) ||
           e instanceof TypeError);
       if (queueable) {
+        applyLocalCashInventory();
         enqueueSale(salePayload);
         pushAudit('sale.create.success', 'Sale queued after network error', currentUser.id);
         toast.message('Network hiccup — cash sale queued for retry.');
