@@ -7,6 +7,7 @@ useDefault = true
 description = "LocalStorage preference key constants (not secrets)"
 regexes = [
   '''(?i)kasipay\.prefs\.v1''',
+  '''(?i)kasipay\.pendingstockdeltas\.v1''',
 ]
 paths = [
   # Removed one-time operator reset helper; history still contains the blob.
