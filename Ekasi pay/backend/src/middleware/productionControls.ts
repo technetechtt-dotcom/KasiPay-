@@ -12,7 +12,11 @@ import {
 } from '../config.js';
 import { getPgPool } from '../dbPg.js';
 import { isPostgresMode } from '../dbRuntime.js';
-import { evaluateMutationPolicy, isFinancialPostingMutation } from '../productionPolicy.js';
+import {
+  evaluateMutationPolicy,
+  isFinancialPostingMutation,
+  isRecordOnlyMutation,
+} from '../productionPolicy.js';
 import { disablePostingOnLedgerDriftPg } from '../services/driftPostingGuardPg.js';
 
 const flags = {
@@ -45,7 +49,15 @@ export async function enforceProductionControls(
       code: decision.code,
     });
   }
-  if (isPostgresMode() && isFinancialPostingMutation(req.method, req.path)) {
+  // The drift guard and operational kill switch stop wallet/ledger postings.
+  // Record-only captures (cash POS sales, expenses) post nothing, so they
+  // bypass both — otherwise the shop cannot trade or record costs whenever
+  // posting is paused, and sales/expenses silently vanish from reports.
+  if (
+    isPostgresMode() &&
+    isFinancialPostingMutation(req.method, req.path) &&
+    !isRecordOnlyMutation(req.method, req.path, req.body)
+  ) {
     if (driftKillSwitchEnabled) {
       const drift = await disablePostingOnLedgerDriftPg(getPgPool());
       if (drift.drifted > 0) {

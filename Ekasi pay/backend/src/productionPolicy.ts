@@ -40,6 +40,28 @@ export function isFinancialPostingMutation(method: string, path: string): boolea
   return mutates(method) && MONEY_POSTING_ROUTES.some((pattern) => pattern.test(path));
 }
 
+/**
+ * Mutations that only capture shop records (inventory / till / costs) and
+ * never post to a wallet or the ledger: cash POS sales and expense capture.
+ * These stay available while financial posting is paused — including under
+ * the operational kill switch and the ledger-drift guard, which exist to
+ * stop wallet postings, not bookkeeping.
+ */
+export function isRecordOnlyMutation(
+  method: string,
+  path: string,
+  body?: unknown,
+): boolean {
+  if (!mutates(method)) return false;
+  if (path === '/expenses') return true;
+  return (
+    path === '/sales' &&
+    typeof body === 'object' &&
+    body !== null &&
+    (body as { paymentMethod?: unknown }).paymentMethod === 'cash'
+  );
+}
+
 export function evaluateMutationPolicy(
   method: string,
   path: string,
@@ -123,16 +145,8 @@ export function evaluateMutationPolicy(
     // Cash POS sales only move shop inventory / till — not custodial wallet
     // rails. Keep them available when the global money-posting kill switch is on
     // so merchants can still sell stock. Wallet-paid sales stay blocked.
-    const cashPosSale =
-      path === '/sales' &&
-      typeof body === 'object' &&
-      body !== null &&
-      (body as { paymentMethod?: unknown }).paymentMethod === 'cash';
-    // Expense capture is bookkeeping only (a single INSERT, no wallet or
-    // ledger posting). Blocking it while posting is paused would silently
-    // lose the shop's cost records, so it stays available like cash POS.
-    const recordOnlyExpense = path === '/expenses';
-    if (!cashPosSale && !recordOnlyExpense) {
+    // Expense capture is likewise bookkeeping-only (see isRecordOnlyMutation).
+    if (!isRecordOnlyMutation(method, path, body)) {
       return {
         allowed: false,
         code: 'FINANCIAL_POSTING_DISABLED',

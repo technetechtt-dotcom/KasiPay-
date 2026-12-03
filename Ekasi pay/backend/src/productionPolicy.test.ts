@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   evaluateMutationPolicy,
+  isRecordOnlyMutation,
   type ProductionFeatureFlags,
 } from './productionPolicy.js';
 import { isMerchantOnlyRequest } from './middleware/requireApprovedMerchant.js';
@@ -49,6 +50,19 @@ test('financial kill switch blocks postings but preserves reads and login', () =
     evaluateMutationPolicy('POST', '/expenses', flags).allowed,
     true,
   );
+  // Record-only captures bypass every posting pause layer (flag, operational
+  // kill switch, drift guard); wallet-affecting mutations do not.
+  assert.equal(isRecordOnlyMutation('POST', '/expenses'), true);
+  assert.equal(
+    isRecordOnlyMutation('POST', '/sales', { paymentMethod: 'cash' }),
+    true,
+  );
+  assert.equal(
+    isRecordOnlyMutation('POST', '/sales', { paymentMethod: 'wallet' }),
+    false,
+  );
+  assert.equal(isRecordOnlyMutation('POST', '/transfers', {}), false);
+  assert.equal(isRecordOnlyMutation('GET', '/expenses'), false);
   assert.equal(
     evaluateMutationPolicy('GET', '/wallets/me', flags).allowed,
     true,
