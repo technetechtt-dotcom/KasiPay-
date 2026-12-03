@@ -162,6 +162,12 @@ authRouter.post('/login', (req, res) => {
 });
 
 authRouter.post('/refresh', (req, res) => {
+  if (typeof req.body?.refreshToken !== 'string' || !req.body.refreshToken) {
+    // Signed-out client restoring on boot, not a malformed request.
+    return res
+      .status(401)
+      .json({ error: 'Invalid or expired refresh session' });
+  }
   const parsed = refreshBodySchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid refresh payload' });

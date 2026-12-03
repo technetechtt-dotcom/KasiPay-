@@ -133,9 +133,11 @@ authRouterPg.post('/register', async (req, res) => {
   }
 
   const { token, refreshToken } = await issueSessionTokensPg(user);
+  const session = setRefreshCookie(res, refreshToken);
   return res.status(201).json({
     token,
-    refreshToken: setRefreshCookie(res, refreshToken),
+    refreshToken: session.refreshToken,
+    ...(session.csrfToken ? { csrfToken: session.csrfToken } : {}),
     user: toPublicUser(user),
   });
 });
@@ -173,9 +175,11 @@ authRouterPg.post('/login', async (req, res) => {
 
   await clearPinFailuresPg(pool, user.id);
   const { token, refreshToken } = await issueSessionTokensPg(user);
+  const session = setRefreshCookie(res, refreshToken);
   return res.json({
     token,
-    refreshToken: setRefreshCookie(res, refreshToken),
+    refreshToken: session.refreshToken,
+    ...(session.csrfToken ? { csrfToken: session.csrfToken } : {}),
     user: toPublicUser(user),
   });
 });
@@ -185,6 +189,13 @@ authRouterPg.post('/refresh', async (req, res) => {
     return res.status(403).json({ error: 'CSRF validation failed.' });
   }
   const rawRefresh = refreshFromRequest(req);
+  if (!rawRefresh) {
+    // No session cookie and no (allowed) bearer token: this is a signed-out
+    // client restoring on boot, not a malformed request.
+    return res
+      .status(401)
+      .json({ error: 'Invalid or expired refresh session' });
+  }
   const parsed = refreshBodySchema.safeParse({ refreshToken: rawRefresh });
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid refresh payload' });
@@ -222,9 +233,11 @@ authRouterPg.post('/refresh', async (req, res) => {
       sid: hit.id,
       tv: user.token_version ?? 1,
     });
+    const session = setRefreshCookie(res, newRefreshPlain);
     return res.json({
       token,
-      refreshToken: setRefreshCookie(res, newRefreshPlain),
+      refreshToken: session.refreshToken,
+      ...(session.csrfToken ? { csrfToken: session.csrfToken } : {}),
     });
   } catch {
     return res.status(401).json({ error: 'Could not extend session' });

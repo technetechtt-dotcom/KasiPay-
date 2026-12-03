@@ -94,9 +94,62 @@ export function persistAuth(access: string, refresh?: string): void {
   if (refresh) writeSecureRefresh(refresh);
 }
 
+/**
+ * Double-submit CSRF token for cookie-based refresh. The API returns it in
+ * auth JSON payloads because the web origin cannot read cookies set on the
+ * API origin; it is kept in sessionStorage so a page reload can still prove
+ * a prior session exists (and send the header) before calling /api/refresh.
+ * It is not the refresh credential itself (that stays HttpOnly).
+ */
+const CSRF_STORAGE_KEY = 'ekasi.csrf.v1';
+let csrfMemory: string | null = null;
+
+function storeCsrfToken(token: string | null): void {
+  csrfMemory = token;
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) window.sessionStorage.setItem(CSRF_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(CSRF_STORAGE_KEY);
+  } catch {
+    /* private-mode / quota errors: memory copy still works for this tab */
+  }
+}
+
+function readCsrfToken(): string | null {
+  if (csrfMemory) return csrfMemory;
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return null;
+  }
+  try {
+    const stored = window.sessionStorage.getItem(CSRF_STORAGE_KEY);
+    if (stored) {
+      csrfMemory = stored;
+      return stored;
+    }
+  } catch {
+    /* fall through to cookie (same-site local dev) */
+  }
+  const fromCookie = document.cookie
+    .split('; ')
+    .find((item) => item.startsWith('ekasi_csrf='))
+    ?.split('=')[1];
+  if (fromCookie) {
+    csrfMemory = decodeURIComponent(fromCookie);
+    return csrfMemory;
+  }
+  return null;
+}
+
+function captureCsrfToken(payload: unknown): void {
+  if (!payload || typeof payload !== 'object') return;
+  const token = (payload as { csrfToken?: unknown }).csrfToken;
+  if (typeof token === 'string' && token) storeCsrfToken(token);
+}
+
 export function clearAuthStorage(): void {
   setToken(null);
   if (typeof window === 'undefined') return;
+  storeCsrfToken(null);
   clearSecureRefresh();
   try {
     window.localStorage.removeItem(LEGACY_TOKEN_KEY);
@@ -188,6 +241,10 @@ export async function refreshAccessToken(): Promise<boolean> {
   const raw = await readSecureRefresh();
   const cookieMode = import.meta.env.VITE_REFRESH_COOKIE === 'true';
   if (!raw && !cookieMode) return false;
+  // Cookie mode: with no stored CSRF token this browser never signed in (or
+  // signed out), so the HttpOnly refresh cookie cannot exist either. Skip
+  // the call instead of logging a doomed 401 on every signed-out page load.
+  if (!raw && cookieMode && !readCsrfToken()) return false;
   if (refreshFlight) return refreshFlight;
   refreshFlight = (async () => {
     try {
@@ -237,11 +294,8 @@ async function apiRequestSilent<T>(
     if (token) headers.Authorization = `Bearer ${token}`;
   }
   if (import.meta.env.VITE_REFRESH_COOKIE === 'true') {
-    const csrf = document.cookie
-      .split('; ')
-      .find((item) => item.startsWith('ekasi_csrf='))
-      ?.split('=')[1];
-    if (csrf) headers['X-CSRF-Token'] = decodeURIComponent(csrf);
+    const csrf = readCsrfToken();
+    if (csrf) headers['X-CSRF-Token'] = csrf;
   }
   const res = await fetch(resolveUrl(path), {
     ...rest,
@@ -249,6 +303,7 @@ async function apiRequestSilent<T>(
     credentials: import.meta.env.VITE_REFRESH_COOKIE === 'true' ? 'include' : rest.credentials,
   });
   const payload = await parseMaybeJson(res);
+  if (res.ok) captureCsrfToken(payload);
   if (!res.ok) {
     const msg = errorMessageFromPayload(payload, res.statusText);
     pushClientDiag(`${path} → ${res.status} ${msg}`);

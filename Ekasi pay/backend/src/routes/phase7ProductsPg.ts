@@ -25,8 +25,13 @@ import {
 export const phase7ProductsRouterPg = Router();
 export const phase7OpsRouterPg = Router();
 
-/** Public: readiness is non-sensitive enablement state for customer UI gates. */
-phase7ProductsRouterPg.get('/product-readiness', async (_req, res) => {
+/**
+ * Public: readiness is non-sensitive enablement state for customer UI gates.
+ * Lives on its own router so it can be mounted before routers whose blanket
+ * `use(requireAuth)` would otherwise 401 it (see index.ts mount order).
+ */
+export const publicProductReadinessRouterPg = Router();
+publicProductReadinessRouterPg.get('/product-readiness', async (_req, res) => {
   const environment = configuredProductEnvironment();
   const products = await Promise.all(
     REGULATED_PRODUCTS.map((product) =>

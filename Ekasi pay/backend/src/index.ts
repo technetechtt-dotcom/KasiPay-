@@ -86,6 +86,7 @@ import { paymentOpsRouterPg } from './routes/paymentOpsPg.js';
 import {
   phase7OpsRouterPg,
   phase7ProductsRouterPg,
+  publicProductReadinessRouterPg,
 } from './routes/phase7ProductsPg.js';
 import { enforceRegulatedProductReadiness } from './productReadiness.js';
 import {
@@ -459,6 +460,9 @@ if (isPostgresMode()) {
   // Those stacks run for every request that enters them and would 401 /ops/login
   // (and reject ops JWTs) before these routes are reached.
   api.use(opsAuthRouterPg);
+  // Public product-readiness must mount here too: later routers run blanket
+  // requireAuth and would 401 this unauthenticated UI-gating endpoint.
+  api.use(publicProductReadinessRouterPg);
   api.use(approvalsRouterPg);
   api.use(phase6OpsRouterPg);
   api.use(phase7OpsRouterPg);

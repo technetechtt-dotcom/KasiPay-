@@ -14,18 +14,34 @@ function cookie(req: Request, name: string): string | undefined {
   return undefined;
 }
 
-export function setRefreshCookie(res: Response, refreshToken: string): string | undefined {
-  if (!refreshCookieEnabled) return refreshToken;
+/**
+ * The web app and API are served from different sites in production
+ * (e.g. ekasi-pay-web.onrender.com vs ekasi-pay-api.onrender.com, and
+ * onrender.com is a public suffix), so the refresh cookie must be
+ * `SameSite=None; Secure` or browsers will never send it on the cross-site
+ * fetch. `__Host-` additionally requires `Path=/` (no Domain attribute).
+ * CSRF protection is the double-submit `ekasi_csrf` cookie vs the
+ * `X-CSRF-Token` header; the token is also returned in auth JSON payloads
+ * because cross-site JS cannot read another origin's cookies.
+ */
+const REFRESH_COOKIE_ATTRS = 'Path=/; HttpOnly; Secure; SameSite=None';
+const CSRF_COOKIE_ATTRS = 'Path=/; Secure; SameSite=None';
+
+export function setRefreshCookie(
+  res: Response,
+  refreshToken: string,
+): { refreshToken: string | undefined; csrfToken: string | undefined } {
+  if (!refreshCookieEnabled) return { refreshToken, csrfToken: undefined };
   const csrf = randomBytes(24).toString('base64url');
   res.append(
     'Set-Cookie',
-    `__Host-ekasi_refresh=${encodeURIComponent(refreshToken)}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=604800`,
+    `__Host-ekasi_refresh=${encodeURIComponent(refreshToken)}; ${REFRESH_COOKIE_ATTRS}; Max-Age=604800`,
   );
   res.append(
     'Set-Cookie',
-    `ekasi_csrf=${csrf}; Path=/api; Secure; SameSite=Strict; Max-Age=604800`,
+    `ekasi_csrf=${csrf}; ${CSRF_COOKIE_ATTRS}; Max-Age=604800`,
   );
-  return undefined;
+  return { refreshToken: undefined, csrfToken: csrf };
 }
 
 export function refreshFromRequest(req: Request): string | undefined {
@@ -51,6 +67,6 @@ export function verifyCsrfForCookieRefresh(req: Request): boolean {
 }
 
 export function clearRefreshCookie(res: Response): void {
-  res.append('Set-Cookie', '__Host-ekasi_refresh=; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
-  res.append('Set-Cookie', 'ekasi_csrf=; Path=/api; Secure; SameSite=Strict; Max-Age=0');
+  res.append('Set-Cookie', `__Host-ekasi_refresh=; ${REFRESH_COOKIE_ATTRS}; Max-Age=0`);
+  res.append('Set-Cookie', `ekasi_csrf=; ${CSRF_COOKIE_ATTRS}; Max-Age=0`);
 }
