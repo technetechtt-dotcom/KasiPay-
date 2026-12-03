@@ -216,7 +216,7 @@ export const PriceComparisonPage = ({
           <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:max-w-md shadow-xl">
             <div className="flex justify-between items-center mb-4">
               <h3 className="font-bold text-lg">Track shelf price</h3>
-              <button type="button" onClick={() => setShowForm(false)}>
+              <button type="button" onClick={() => setShowForm(false)} aria-label="Close">
                 <X className="w-6 h-6 text-slate-400" />
               </button>
             </div>

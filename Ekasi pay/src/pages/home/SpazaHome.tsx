@@ -99,7 +99,14 @@ const OnboardingOverlay = ({ onComplete }: {onComplete: () => void;}) => {
           y: -20
         }}
         className="bg-white rounded-3xl p-8 w-full max-w-sm shadow-2xl flex flex-col items-center text-center relative overflow-hidden">
-        
+
+        <button
+          type="button"
+          onClick={onComplete}
+          aria-label="Close tour"
+          className="absolute top-4 right-4 z-20 w-8 h-8 flex items-center justify-center bg-slate-100 rounded-full text-slate-500">
+          <X className="w-5 h-5" />
+        </button>
         <div className="absolute top-0 left-0 w-full h-32 bg-slate-50 -z-10 rounded-t-3xl"></div>
         <div className="w-24 h-24 bg-white rounded-full shadow-md flex items-center justify-center mb-6 z-10">
           {currentStep.icon}

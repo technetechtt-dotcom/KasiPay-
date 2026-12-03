@@ -682,6 +682,7 @@ export const FoodSafetyPage = ({
               <h3 className="font-bold text-lg">Track expiry</h3>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => {
                   setShowExpiryModal(false);
                   setExProduct('');
@@ -767,6 +768,7 @@ export const FoodSafetyPage = ({
               <h3 className="font-bold text-lg">Safety note</h3>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => {
                   setShowAlertModal(false);
                   setAlTitle('');

@@ -7,7 +7,7 @@ import {
   KPInput,
   PageTransition } from
 '../../components/shared/UIComponents';
-import { ShieldCheck, ArrowRight, Delete } from 'lucide-react';
+import { ShieldCheck, ArrowRight, Delete, X } from 'lucide-react';
 import { apiConfirmPinReset, apiRequestPinReset } from '../../services/api';
 import type { Language } from '../../types';
 import { useTranslations } from '../../hooks/useTranslations';
@@ -275,7 +275,16 @@ const ForgotPinModal = ({
   return (
     <div className="fixed inset-0 z-[100] bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:max-w-md shadow-xl">
-        <h3 className="font-bold text-lg mb-2">Reset your PIN</h3>
+        <div className="flex justify-between items-start mb-2">
+          <h3 className="font-bold text-lg">Reset your PIN</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="shrink-0 ml-4">
+            <X className="w-6 h-6 text-slate-400" />
+          </button>
+        </div>
         <p className="text-sm text-slate-500 mb-4">
           {step === 'request' ?
             <>We’ll send a 6-digit code to <strong>{phone}</strong>.</>

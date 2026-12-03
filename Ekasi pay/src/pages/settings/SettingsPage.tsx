@@ -15,7 +15,8 @@ import {
   Globe,
   ClipboardList,
   Store,
-  AlertTriangle } from
+  AlertTriangle,
+  X } from
 'lucide-react';
 import { toast } from 'sonner';
 import { snapshotClientDiag } from '../../services/clientDiagnostics';
@@ -415,9 +416,22 @@ export const SettingsPage = ({
       {deleteOpen ?
         <div className="fixed inset-0 z-[100] bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:max-w-md shadow-xl">
-            <h3 className="font-bold text-lg mb-2 text-red-700">
-              Close my KasiPay account?
-            </h3>
+            <div className="flex justify-between items-start mb-2">
+              <h3 className="font-bold text-lg text-red-700">
+                Close my KasiPay account?
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteOpen(false);
+                  setDeletePin('');
+                  setDeleteConfirm('');
+                }}
+                aria-label="Close"
+                className="shrink-0 ml-4">
+                <X className="w-6 h-6 text-slate-400" />
+              </button>
+            </div>
             <p className="text-sm text-slate-500 mb-4 leading-relaxed">
               Withdraw any remaining wallet balance first. To confirm, enter
               your current 4–12 digit PIN and type the phrase{' '}

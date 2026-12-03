@@ -3,6 +3,7 @@ import {
   addMoney,
   compareMoney,
   formatMoney,
+  moneyToCents,
   multiplyMoney,
   type MoneyInput,
 } from '../money';

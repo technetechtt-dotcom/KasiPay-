@@ -128,6 +128,8 @@ export const HistoryPage = ({
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-xl font-bold">Receipt</h3>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setSelectedSale(null)}
                 className="w-8 h-8 flex items-center justify-center bg-slate-100 rounded-full text-slate-500"
               >
