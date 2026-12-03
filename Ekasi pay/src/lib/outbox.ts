@@ -210,9 +210,11 @@ async function attemptFlushOnce(entry: OutboxEntry): Promise<'sent' | 'retry' | 
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 409) return 'sent';
-      // Hosted API kill-switch will never accept these until ops re-enables posting.
+      // Posting is paused on the server: keep the sale queued (with backoff)
+      // so it is still tracked and syncs when posting resumes. Never drop a
+      // recorded sale — reports must reflect every sale eventually.
       if (entry.kind === 'sale' && postingPauseCode(e)) {
-        return 'drop';
+        return 'retry';
       }
       if (e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429) {
         toast.error(`Queued ${entry.kind} dropped: ${e.message}`);
@@ -223,13 +225,9 @@ async function attemptFlushOnce(entry: OutboxEntry): Promise<'sent' | 'retry' | 
   }
 }
 
-/** Drop queued sales that cannot sync while money posting is paused (stops 503 spam). */
-export function dropQueuedSales(): number {
-  const before = readOutbox();
-  const kept = before.filter((entry) => entry.kind !== 'sale');
-  const removed = before.length - kept.length;
-  if (removed > 0) writeOutbox(kept);
-  return removed;
+/** Snapshot of queued entries, e.g. to surface not-yet-synced records in UI state. */
+export function readQueuedEntries(): OutboxEntry[] {
+  return readOutbox();
 }
 
 function acquireFlushLock(): boolean {

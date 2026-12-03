@@ -128,7 +128,11 @@ export function evaluateMutationPolicy(
       typeof body === 'object' &&
       body !== null &&
       (body as { paymentMethod?: unknown }).paymentMethod === 'cash';
-    if (!cashPosSale) {
+    // Expense capture is bookkeeping only (a single INSERT, no wallet or
+    // ledger posting). Blocking it while posting is paused would silently
+    // lose the shop's cost records, so it stays available like cash POS.
+    const recordOnlyExpense = path === '/expenses';
+    if (!cashPosSale && !recordOnlyExpense) {
       return {
         allowed: false,
         code: 'FINANCIAL_POSTING_DISABLED',

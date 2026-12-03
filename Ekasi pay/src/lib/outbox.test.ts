@@ -21,12 +21,14 @@ vi.mock('../services/api', async () => {
     stockIntake: [],
     stockPatch: [],
   };
-  const failures = { sale: 0, expense: 0, stockIntake: 0, stockPatch: 0, saleConflict: 0 };
+  const failures = { sale: 0, expense: 0, stockIntake: 0, stockPatch: 0, saleConflict: 0, salePostingPause: 0 };
   class FakeApiError extends Error {
     status: number;
-    constructor(status: number, message: string) {
+    body?: unknown;
+    constructor(status: number, message: string, body?: unknown) {
       super(message);
       this.status = status;
+      this.body = body;
     }
   }
   return {
@@ -41,12 +43,19 @@ vi.mock('../services/api', async () => {
       failures.stockIntake = 0;
       failures.stockPatch = 0;
       failures.saleConflict = 0;
+      failures.salePostingPause = 0;
     },
     __setFailures: (kind: keyof typeof failures, n: number) => {
       failures[kind] = n;
     },
     __calls: calls,
     apiCreateSale: vi.fn(async (payload: unknown, key?: string) => {
+      if (failures.salePostingPause > 0) {
+        failures.salePostingPause -= 1;
+        throw new FakeApiError(503, 'posting paused', {
+          code: 'FINANCIAL_POSTING_DISABLED',
+        });
+      }
       if (failures.sale > 0) {
         failures.sale -= 1;
         throw new FakeApiError(503, 'flaky network');
@@ -99,7 +108,7 @@ async function resetApiMock(): Promise<void> {
 }
 
 async function setFailures(
-  kind: 'sale' | 'expense' | 'stockIntake' | 'stockPatch' | 'saleConflict',
+  kind: 'sale' | 'expense' | 'stockIntake' | 'stockPatch' | 'saleConflict' | 'salePostingPause',
   n: number,
 ): Promise<void> {
   const mod = await import('../services/api');
@@ -203,6 +212,24 @@ describe('outbox', () => {
 
     const sentSecond = await flushOutbox();
     expect(sentSecond).toBe(2);
+    expect(outboxSize()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it('keeps cash sales queued while server posting is paused (never drops a sale)', async () => {
+    vi.useFakeTimers();
+    await setFailures('salePostingPause', 1);
+    enqueueSale({
+      items: [{ productId: 'p1', quantity: 1, price: 10 }],
+      paymentMethod: 'cash',
+    });
+    const sentFirst = await flushOutbox();
+    expect(sentFirst).toBe(0);
+    expect(outboxSize()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2500);
+    const sentSecond = await flushOutbox();
+    expect(sentSecond).toBe(1);
     expect(outboxSize()).toBe(0);
     vi.useRealTimers();
   });

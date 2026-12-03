@@ -121,7 +121,6 @@ import { toastMutationError } from '../lib/mutationToast';
 import { cashSendVoucherPinMessage, isCashSendVoucherPinValid } from '../lib/pinValidation';
 import { saIdValidationMessage } from '../lib/saIdValidation';
 import {
-  dropQueuedSales,
   enqueueExpense,
   enqueueSale,
   enqueueStockIntake,
@@ -129,6 +128,7 @@ import {
   flushOutbox,
   installOutboxAutoFlush,
   outboxSize,
+  readQueuedEntries,
 } from '../lib/outbox';
 import {
   addPendingStockDelta,
@@ -374,10 +374,10 @@ export function useAppState() {
   }, []);
 
   useEffect(() => {
-    // Old cash sales queued against Render's posting kill-switch will never
-    // sync and only spam 503 — drop them; stock is already tracked locally.
-    const removed = dropQueuedSales();
-    if (removed > 0) setPendingOutbox(outboxSize());
+    // Queued sales/expenses are real records: never drop them on boot. They
+    // sync via the outbox (cash sales and expense capture are accepted even
+    // while wallet posting is paused) and are merged into UI state on load.
+    setPendingOutbox(outboxSize());
 
     const cleanup = installOutboxAutoFlush((sent) => {
       setPendingOutbox(outboxSize());
@@ -633,7 +633,54 @@ export function useAppState() {
     ]);
 
     setProducts(applyPendingStockDeltas(p.products));
-    setSales(s.sales);
+    // Records captured offline (or while server posting was paused) live in
+    // the outbox until they sync. Merge them into state so sales history,
+    // reports, analytics and statements include every record immediately —
+    // including after a reload — instead of only what the server has so far.
+    const queued = readQueuedEntries();
+    const queuedSales: Sale[] = queued
+      .filter((entry) => entry.kind === 'sale')
+      .map((entry) => {
+        const payload = (
+          entry as Extract<(typeof queued)[number], { kind: 'sale' }>
+        ).payload;
+        const items = payload.items.map((line) => {
+          const product = p.products.find((pr) => pr.id === line.productId);
+          const price = formatMoney(line.price);
+          return {
+            productId: line.productId,
+            name: product?.name ?? 'Item',
+            quantity: line.quantity,
+            price,
+            subtotal: multiplyMoney(price, line.quantity),
+            costPrice: product?.costPrice,
+          };
+        });
+        return {
+          id: entry.id,
+          merchantId: mid,
+          items,
+          total: items.reduce((sum, line) => addMoney(sum, line.subtotal), '0.00'),
+          paymentMethod: payload.paymentMethod,
+          createdAt: entry.enqueuedAt,
+        };
+      });
+    const queuedExpenses: Expense[] = queued
+      .filter((entry) => entry.kind === 'expense')
+      .map((entry) => {
+        const payload = (
+          entry as Extract<(typeof queued)[number], { kind: 'expense' }>
+        ).payload;
+        return {
+          id: entry.id,
+          merchantId: mid,
+          category: payload.category,
+          description: payload.description,
+          amount: formatMoney(payload.amount),
+          createdAt: entry.enqueuedAt,
+        };
+      });
+    setSales([...queuedSales, ...s.sales]);
     setVoidedSaleIds((prev) => {
       const fromServer = s.sales.filter((sale) => sale.voidedAt).map((sale) => sale.id);
       const next = Array.from(new Set([...prev, ...fromServer]));
@@ -642,7 +689,7 @@ export function useAppState() {
       }
       return next;
     });
-    setExpenses(e.expenses);
+    setExpenses([...queuedExpenses, ...e.expenses]);
     setCreditCustomers(cc.customers);
     setCreditTransactions(ctr.transactions);
     setSupplierOrders(ord.orders);
@@ -1302,13 +1349,16 @@ export function useAppState() {
     } catch (e) {
       if (paymentMethod === 'cash' && postingDisabledCode(e)) {
         applyLocalCashInventory();
+        // Keep the sale tracked for reports and sync it when posting resumes.
+        enqueueSale(salePayload);
+        setPendingOutbox(outboxSize());
         pushAudit(
           'sale.create.success',
           'Cash sale kept locally — server money posting paused',
           currentUser.id,
         );
         toast.message(
-          'Server money posting is paused. Sale and stock updated on this device.',
+          'Server money posting is paused. Sale and stock updated on this device and queued to sync.',
         );
         return true;
       }
